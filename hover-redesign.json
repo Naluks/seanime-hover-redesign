@@ -1,7 +1,7 @@
 {
     "id": "hover-redesign",
     "name": "Hover Redesign",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.json",
     "language": "javascript",
     "type": "plugin",
