@@ -1,7 +1,7 @@
 {
     "id": "hover-redesign",
     "name": "Hover Redesign",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.json",
     "language": "javascript",
     "type": "plugin",
@@ -10,13 +10,15 @@
     "icon": "",
     "website": "https://github.com/Naluks/seanime-hover-redesign",
     "readme": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/README.md",
-    "notes": "Runs a small script inside the page, so it asks for the 'dom-script-manipulation' permission.",
+    "notes": "Runs a small script inside the page, so it asks for the 'dom-script-manipulation' permission. Editing an anime uses Seanime's own AniList connection.",
     "lang": "multi",
     "payloadURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.js",
     "plugin": {
         "version": "1",
         "permissions": {
-            "scopes": [],
+            "scopes": [
+                "anilist"
+            ],
             "allow": {
                 "unsafeFlags": [
                     {
