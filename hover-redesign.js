@@ -14,7 +14,6 @@ function init() {
             window.__hrClient = true
 
             var CARD = '[data-media-entry-card-container][data-media-type="anime"]'
-            var EDIT_BUTTON = "[data-anilist-media-entry-modal-edit-button]"
             var CACHE_KEY = "hover-redesign-cache-v1"
             var STALE_MS = 3 * 60 * 60 * 1000
             var RETRY_MS = 60 * 1000
@@ -370,23 +369,23 @@ function init() {
                 attributeFilter: ["data-list-data", "data-media-id"],
             })
 
-            // "+" opens Seanime's own AniList window, through the button the page keeps in the hidden card
-            function openEditor(card, tries) {
-                var button = card.querySelector(EDIT_BUTTON)
-                if (button) {
-                    button.click()
-                    return
-                }
-                if (tries < 10) setTimeout(function () { openEditor(card, tries + 1) }, 100)
-            }
-
+            // "+" asks the plugin to open the AniList window: the page hands over the anime through a hidden element
             document.addEventListener("click", function (e) {
                 var target = e.target && e.target.closest ? e.target.closest(".hr-add") : null
                 if (!target) return
                 e.preventDefault()
                 e.stopPropagation()
                 var card = target.closest(CARD)
-                if (card) openEditor(card, 0)
+                var bridge = document.querySelector("[data-hr-bridge]")
+                if (!card || !bridge) return
+                var list = listData(card)
+                var title = card.querySelector(".hr-jp")
+                bridge.setAttribute("data-mid", card.getAttribute("data-media-id") || "")
+                bridge.setAttribute("data-st", list && list.status ? String(list.status) : "")
+                bridge.setAttribute("data-pr", list && list.progress ? String(list.progress) : "0")
+                bridge.setAttribute("data-sc", list && list.score ? String(list.score) : "0")
+                bridge.setAttribute("data-ti", title ? title.textContent : nativeTitle(card))
+                bridge.click()
             }, true)
 
             // The time left changes: write it again when the card is hovered
@@ -404,7 +403,80 @@ function init() {
             scan()
         }
 
+        const STATUS_OPTIONS = [
+            { label: "Planning", value: "PLANNING" },
+            { label: "Watching", value: "CURRENT" },
+            { label: "Completed", value: "COMPLETED" },
+            { label: "Rewatching", value: "REPEATING" },
+            { label: "Paused", value: "PAUSED" },
+            { label: "Dropped", value: "DROPPED" },
+        ]
+        const BRIDGE = "[data-hr-bridge]"
+        const target = ctx.state(null)
+        const statusRef = ctx.fieldRef("PLANNING")
+        const scoreRef = ctx.fieldRef("")
+        const progressRef = ctx.fieldRef("0")
+        const modal = ctx.newModal({ title: "AniList" })
+
+        modal.render(() => {
+            const current = target.get()
+            return modal.stack([
+                modal.text(String(current && current.title ? current.title : "Anime"), { style: { fontWeight: "600" } }),
+                modal.select("Status", { fieldRef: statusRef, options: STATUS_OPTIONS }),
+                modal.flex([
+                    modal.input("Score (0-10)", { fieldRef: scoreRef }),
+                    modal.input("Progress", { fieldRef: progressRef }),
+                ], { gap: 2 }),
+                modal.button("Save", { onClick: "hr-save", intent: "primary" }),
+            ], { gap: 3 })
+        })
+
+        ctx.registerEventHandler("hr-save", () => {
+            const current = target.get()
+            if (!current) return
+            const progress = Math.max(0, parseInt(String(progressRef.current), 10) || 0)
+            const score = Math.max(0, Math.min(10, Number(String(scoreRef.current).replace(",", ".")) || 0))
+            try {
+                $anilist.updateEntry(current.id, String(statusRef.current || "PLANNING"), Math.round(score * 10), progress, undefined, undefined)
+            }
+            catch (e) {
+                ctx.toast.error("Could not update AniList: " + e)
+                return
+            }
+            ctx.toast.success("AniList updated")
+            modal.close()
+            ctx.setTimeout(() => {
+                try {
+                    $anilist.refreshAnimeCollection()
+                }
+                catch (e) {
+                    console.warn("Could not refresh the collection", e)
+                }
+            }, 300)
+        })
+
         async function setup() {
+            if (await ctx.dom.queryOne(BRIDGE)) return
+            // The injected script clicks this hidden element when "+" is pressed
+            const bridge = await ctx.dom.createElement("div")
+            bridge.setAttribute("data-hr-bridge", "")
+            bridge.setCssText("display:none")
+            ctx.dom.asElement(bridge.id).addEventListener("click", async () => {
+                const el = await ctx.dom.queryOne(BRIDGE)
+                if (!el) return
+                const id = Number(await el.getDataAttribute("mid"))
+                if (!id) return
+                const status = String(await el.getDataAttribute("st") || "")
+                const progress = String(await el.getDataAttribute("pr") || "0")
+                const score = Number(await el.getDataAttribute("sc")) || 0
+                const title = String(await el.getDataAttribute("ti") || "Anime")
+                target.set({ id: id, title: title })
+                statusRef.setValue(status || "PLANNING")
+                progressRef.setValue(progress)
+                scoreRef.setValue(score > 0 ? String(Math.round(score) / 10) : "")
+                modal.open()
+            })
+
             const script = await ctx.dom.createElement("script")
             script.setProperty("text", "(" + String(hrClient) + ")()")
         }
