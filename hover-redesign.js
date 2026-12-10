@@ -34,7 +34,7 @@ function init() {
             var ICON_LINK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>'
             var ICON_STAR = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="m12 2.5 2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5L2.5 9.3l6.6-.8Z"/></svg>'
             var ICON_HEART = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2 0 3.5 1 5.4 3 1.9-2 3.4-3 5.4-3 3.6 0 5.7 3.7 4.2 7.2C19.500 16.400 12 21 12 21Z"/></svg>'
-            var ICON_RADIO = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/></svg>'
+            var ICON_RADIO = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/></svg>'
 
             var CSS =
                 "[data-media-entry-card-hover-popup]{opacity:0!important;pointer-events:none!important}" +
@@ -47,8 +47,12 @@ function init() {
                 ".hr-pill{display:inline-flex;align-items:center;gap:.25rem;font-size:.78rem;font-weight:700;line-height:1;" +
                 "padding:.3rem .5rem;border-radius:.5rem;background:rgba(0,0,0,.6);color:#fff;border:1px solid rgba(255,255,255,.12)}" +
                 ".hr-rate{color:#fcd34d}" +
-                ".hr-status{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);width:2.9rem;height:2.9rem;" +
-                "border-radius:9999px;display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 2px 12px rgba(0,0,0,.5)}" +
+                ".hr-status{position:absolute;left:50%;top:.5rem;transform:translateX(-50%);width:1.7rem;height:1.7rem;pointer-events:auto;cursor:default;" +
+                "border-radius:9999px;display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
+                ".hr-status::after{content:attr(data-tip);position:absolute;top:2.1rem;left:50%;transform:translateX(-50%);white-space:nowrap;" +
+                "font-size:.72rem;font-weight:600;padding:.25rem .5rem;border-radius:.4rem;background:rgba(9,9,11,.95);color:#fff;" +
+                "border:1px solid rgba(255,255,255,.12);opacity:0;pointer-events:none;transition:opacity .12s}" +
+                ".hr-status:hover::after{opacity:1}" +
                 ".hr-status.hr-rel{background:#6152df}" +
                 ".hr-status.hr-nyr{background:#52525b}" +
                 ".hr-bottom{display:flex;flex-direction:column;gap:.2rem;min-width:0}" +
@@ -276,8 +280,8 @@ function init() {
                 top += "</div>"
 
                 var status = ""
-                if (d && d.status === "RELEASING") status = '<div class="hr-status hr-rel" title="Releasing">' + ICON_RADIO + "</div>"
-                else if (d && d.status === "NOT_YET_RELEASED") status = '<div class="hr-status hr-nyr" title="Not yet released">' + ICON_RADIO + "</div>"
+                if (d && d.status === "RELEASING") status = '<div class="hr-status hr-rel" data-tip="Releasing">' + ICON_RADIO + "</div>"
+                else if (d && d.status === "NOT_YET_RELEASED") status = '<div class="hr-status hr-nyr" data-tip="Not yet released">' + ICON_RADIO + "</div>"
 
                 var jp = (d && d.romaji) || nativeTitle(card)
                 var en = d && d.english && d.english !== jp ? d.english : ""
@@ -381,10 +385,10 @@ function init() {
                 var list = listData(card)
                 var title = card.querySelector(".hr-jp")
                 bridge.setAttribute("data-mid", card.getAttribute("data-media-id") || "")
-                bridge.setAttribute("data-st", list && list.status ? String(list.status) : "")
+                bridge.setAttribute("data-st", list && list.status ? String(list.status) : "NONE")
                 bridge.setAttribute("data-pr", list && list.progress ? String(list.progress) : "0")
                 bridge.setAttribute("data-sc", list && list.score ? String(list.score) : "0")
-                bridge.setAttribute("data-ti", title ? title.textContent : nativeTitle(card))
+                bridge.setAttribute("data-ti", (title ? title.textContent : nativeTitle(card)) || "Anime")
                 bridge.click()
             }, true)
 
@@ -418,8 +422,98 @@ function init() {
         const progressRef = ctx.fieldRef("0")
         const modal = ctx.newModal({ title: "AniList" })
 
+        // Custom lists can only be changed with a direct AniList request that uses the token Seanime already holds
+        const MAX_LISTS = 24
+        const listRefs = []
+        for (let i = 0; i < MAX_LISTS; i++) listRefs.push(ctx.fieldRef(false))
+        const listNames = ctx.state([])
+        const listSummary = ctx.state("None")
+        const listLoading = ctx.state(false)
+        let initialLists = []
+        let loadId = 0
+
+        function getToken() {
+            try {
+                return String($database.anilist.getToken() || "")
+            }
+            catch (e) {
+                return ""
+            }
+        }
+
+        function gql(query, variables) {
+            const res = $anilist.customQuery({ query: query, variables: variables }, getToken())
+            if (res && res.errors && res.errors.length) throw new Error(String(res.errors[0].message))
+            return res && res.data ? res.data : res
+        }
+
+        // AniList can hand back empty or non-text names, and a checkbox without a label crashes the window
+        function cleanNames(list) {
+            const out = []
+            ;(list || []).forEach((n) => {
+                const name = n === null || n === undefined ? "" : String(n).trim()
+                if (name && out.indexOf(name) < 0) out.push(name)
+            })
+            return out
+        }
+
+        function selectedLists() {
+            return listNames.get().filter((n, i) => i < MAX_LISTS && !!listRefs[i].current)
+        }
+
+        function updateSummary() {
+            const picked = selectedLists()
+            listSummary.set(picked.length ? picked.join(", ") : "None")
+        }
+
+        ctx.registerEventHandler("hr-list-change", () => updateSummary())
+
+        function readRemote(mediaId) {
+            const data = gql(
+                "query($id:Int){Media(id:$id){mediaListEntry{status score(format:POINT_100) progress customLists(asArray:true)}} Viewer{mediaListOptions{animeList{customLists}}}}",
+                { id: Number(mediaId) },
+            )
+            const entry = data.Media && data.Media.mediaListEntry
+            const result = { found: !!entry, status: "", score: 0, progress: 0, lists: [], names: [] }
+            result.names = cleanNames((((data.Viewer || {}).mediaListOptions || {}).animeList || {}).customLists || [])
+            if (entry) {
+                result.status = entry.status || ""
+                result.score = entry.score || 0
+                result.progress = entry.progress || 0
+                const cl = entry.customLists || []
+                result.lists = cleanNames(Array.isArray(cl)
+                    ? cl.filter((c) => c && c.enabled).map((c) => c.name)
+                    : Object.keys(cl).filter((k) => cl[k]))
+            }
+            return result
+        }
+
+        function applyLists(names, lists) {
+            names = names.slice(0, MAX_LISTS)
+            initialLists = lists.slice()
+            listNames.set(names)
+            for (let i = 0; i < MAX_LISTS; i++) listRefs[i].setValue(names[i] !== undefined && lists.indexOf(names[i]) > -1)
+            listSummary.set(lists.length ? lists.join(", ") : "None")
+        }
+
         modal.render(() => {
             const current = target.get()
+            const names = listNames.get()
+            const lists = names.length ? [
+                modal.text("Add to custom lists", { style: { fontSize: "0.875rem", fontWeight: "500" } }),
+                modal.dropdownMenu({
+                    trigger: modal.button(listSummary.get(), {
+                        intent: "gray-outline",
+                        style: { width: "min(28rem, 80vw)", justifyContent: "flex-start", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+                    }),
+                    items: names.map((name, i) => modal.div([
+                        modal.checkbox(name, { fieldRef: listRefs[i], onChange: "hr-list-change" }),
+                    ], { style: { padding: "0.4rem 0.75rem" } })),
+                }),
+            ] : listLoading.get() ? [
+                modal.text("Add to custom lists", { style: { fontSize: "0.875rem", fontWeight: "500" } }),
+                modal.button("Loading your lists...", { intent: "gray-outline", disabled: true, style: { width: "min(28rem, 80vw)", justifyContent: "flex-start" } }),
+            ] : []
             return modal.stack([
                 modal.text(String(current && current.title ? current.title : "Anime"), { style: { fontWeight: "600" } }),
                 modal.select("Status", { fieldRef: statusRef, options: STATUS_OPTIONS }),
@@ -427,8 +521,7 @@ function init() {
                     modal.input("Score (0-10)", { fieldRef: scoreRef }),
                     modal.input("Progress", { fieldRef: progressRef }),
                 ], { gap: 2 }),
-                modal.button("Save", { onClick: "hr-save", intent: "primary" }),
-            ], { gap: 3 })
+            ].concat(lists, [modal.button("Save", { onClick: "hr-save", intent: "primary" })]), { gap: 3 })
         })
 
         ctx.registerEventHandler("hr-save", () => {
@@ -438,12 +531,27 @@ function init() {
             const score = Math.max(0, Math.min(10, Number(String(scoreRef.current).replace(",", ".")) || 0))
             try {
                 $anilist.updateEntry(current.id, String(statusRef.current || "PLANNING"), Math.round(score * 10), progress, undefined, undefined)
+                let listError = ""
+                if (listNames.get().length) {
+                    const selected = selectedLists()
+                    const changed = selected.length !== initialLists.length || selected.some((n) => initialLists.indexOf(n) < 0)
+                    if (changed) {
+                        try {
+                            gql("mutation($mediaId:Int,$customLists:[String]){SaveMediaListEntry(mediaId:$mediaId,customLists:$customLists){id}}",
+                                { mediaId: Number(current.id), customLists: selected })
+                        }
+                        catch (e) {
+                            listError = String(e)
+                        }
+                    }
+                }
+                if (listError) ctx.toast.error("Saved, but the custom lists failed: " + listError)
+                else ctx.toast.success("AniList updated")
             }
             catch (e) {
                 ctx.toast.error("Could not update AniList: " + e)
                 return
             }
-            ctx.toast.success("AniList updated")
             modal.close()
             ctx.setTimeout(() => {
                 try {
@@ -455,6 +563,42 @@ function init() {
             }, 300)
         })
 
+        function openWindow(id, title, status, progress, score) {
+            target.set({ id: id, title: title })
+            statusRef.setValue(status || "PLANNING")
+            progressRef.setValue(progress)
+            scoreRef.setValue(score > 0 ? String(Math.round(score) / 10) : "")
+            applyLists([], [])
+            const hasToken = !!getToken()
+            listLoading.set(hasToken)
+            modal.open()
+            if (!hasToken) return
+
+            // The exact data and the custom lists, a moment later so the window never waits
+            const mine = ++loadId
+            ctx.setTimeout(() => {
+                if (mine !== loadId) return
+                try {
+                    const info = readRemote(id)
+                    if (mine === loadId) {
+                        applyLists(info.names, info.lists)
+                        if (info.found) {
+                            statusRef.setValue(info.status || "PLANNING")
+                            progressRef.setValue(String(info.progress || 0))
+                            scoreRef.setValue(info.score ? String(info.score / 10) : "")
+                        }
+                    }
+                }
+                catch (e) {
+                    console.warn("Could not read the custom lists", e)
+                }
+                if (mine === loadId) {
+                    listLoading.set(false)
+                    modal.update()
+                }
+            }, 30)
+        }
+
         async function setup() {
             if (await ctx.dom.queryOne(BRIDGE)) return
             // The injected script clicks this hidden element when "+" is pressed
@@ -462,19 +606,20 @@ function init() {
             bridge.setAttribute("data-hr-bridge", "")
             bridge.setCssText("display:none")
             ctx.dom.asElement(bridge.id).addEventListener("click", async () => {
-                const el = await ctx.dom.queryOne(BRIDGE)
-                if (!el) return
-                const id = Number(await el.getDataAttribute("mid"))
-                if (!id) return
-                const status = String(await el.getDataAttribute("st") || "")
-                const progress = String(await el.getDataAttribute("pr") || "0")
-                const score = Number(await el.getDataAttribute("sc")) || 0
-                const title = String(await el.getDataAttribute("ti") || "Anime")
-                target.set({ id: id, title: title })
-                statusRef.setValue(status || "PLANNING")
-                progressRef.setValue(progress)
-                scoreRef.setValue(score > 0 ? String(Math.round(score) / 10) : "")
-                modal.open()
+                try {
+                    const el = await ctx.dom.queryOne(BRIDGE)
+                    if (!el) return
+                    const id = Number(await el.getDataAttribute("mid"))
+                    if (!id) return
+                    const status = String(await el.getDataAttribute("st") || "")
+                    const progress = String(await el.getDataAttribute("pr") || "0")
+                    const score = Number(await el.getDataAttribute("sc")) || 0
+                    const title = String(await el.getDataAttribute("ti") || "Anime")
+                    openWindow(id, title, status === "NONE" ? "" : status, progress, score)
+                }
+                catch (e) {
+                    ctx.toast.error("Could not open the AniList window: " + e)
+                }
             })
 
             const script = await ctx.dom.createElement("script")
