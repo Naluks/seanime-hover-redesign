@@ -1,0 +1,30 @@
+{
+    "id": "hover-redesign",
+    "name": "Hover Redesign",
+    "version": "1.0.0",
+    "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.json",
+    "language": "javascript",
+    "type": "plugin",
+    "description": "Replaces the hover card on anime posters with a cleaner one: your progress and rating, romaji title, season | type, status icon and the next episode.",
+    "author": "Naluks",
+    "icon": "",
+    "website": "https://github.com/Naluks/seanime-hover-redesign",
+    "readme": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/README.md",
+    "notes": "Runs a small script inside the page, so it asks for the 'dom-script-manipulation' permission.",
+    "lang": "multi",
+    "payloadURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.js",
+    "plugin": {
+        "version": "1",
+        "permissions": {
+            "scopes": [],
+            "allow": {
+                "unsafeFlags": [
+                    {
+                        "flag": "dom-script-manipulation",
+                        "reason": "Needed to run a small script that draws the new hover card on anime posters."
+                    }
+                ]
+            }
+        }
+    }
+}
