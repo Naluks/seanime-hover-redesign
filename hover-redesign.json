@@ -1,22 +1,23 @@
 {
     "id": "hover-redesign",
     "name": "Hover Redesign",
-    "version": "1.3.1",
+    "version": "1.4.0",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.json",
     "language": "javascript",
     "type": "plugin",
     "description": "Replaces the hover card on anime posters with a cleaner one: your progress and rating, romaji title, season | type, status icon and the next episode.",
     "author": "Naluks",
-    "icon": "",
+    "icon": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/icon.png",
     "website": "https://github.com/Naluks/seanime-hover-redesign",
     "readme": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/README.md",
-    "notes": "Runs a small script inside the page ('dom-script-manipulation'). The AniList token permission is used to read and change your custom lists.",
+    "notes": "Runs a small script inside the page ('dom-script-manipulation'). The AniList token permission is used to read and change your entries and custom lists.",
     "lang": "multi",
     "payloadURI": "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.js",
     "plugin": {
         "version": "1",
         "permissions": {
             "scopes": [
+                "storage",
                 "anilist",
                 "database",
                 "anilist-token"
