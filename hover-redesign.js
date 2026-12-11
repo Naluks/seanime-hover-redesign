@@ -10,7 +10,7 @@
 function init() {
     $ui.register((ctx) => {
         function hrClient() {
-            var VERSION = "1.3.1"
+            var VERSION = "1.4.0"
             if (window.__hrClient === VERSION) return
             // An older copy of this script is still running in the page: stop it and clean up after it
             if (typeof window.__hrDispose === "function") {
@@ -86,7 +86,26 @@ function init() {
                 ".hr-lists-pop[hidden]{display:none}" +
                 ".hr-lists-row{display:flex;align-items:center;gap:.5rem;padding:.4rem .5rem;border-radius:.4rem;cursor:pointer;font-size:.85rem;color:#e4e4e7}" +
                 ".hr-lists-row:hover{background:rgba(255,255,255,.08)}" +
-                ".hr-lists-row input{accent-color:#6152df;cursor:pointer}" +
+                ".hr-m .hr-lists-row input{width:1rem;height:1rem;padding:0;border:0;background:transparent;accent-color:#6152df;cursor:pointer;-webkit-appearance:checkbox;appearance:auto}" +
+                ".hr-m-back{position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483000;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:1rem}" +
+                ".hr-m{position:relative;width:min(44rem,100%);box-sizing:border-box;background:#0b0b0e;border:1px solid rgba(255,255,255,.1);border-radius:1rem;" +
+                "padding:1.5rem;box-shadow:0 20px 60px rgba(0,0,0,.7);color:#e4e4e7;max-height:96vh;overflow:visible}" +
+                ".hr-m-title{font-size:1.25rem;font-weight:600;color:#d4d4d8;margin:0 2.5rem 1.1rem 0;line-height:1.3}" +
+                ".hr-m-x{position:absolute;top:1rem;right:1rem;width:2rem;height:2rem;border:0;border-radius:.5rem;background:transparent;color:#a1a1aa;cursor:pointer;font-size:1.3rem;line-height:1}" +
+                ".hr-m-x:hover{background:rgba(255,255,255,.08);color:#fff}" +
+                ".hr-m-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}" +
+                "@media (max-width:560px){.hr-m-grid{grid-template-columns:minmax(0,1fr)}}" +
+                ".hr-m-field label{display:block;font-weight:600;font-size:.85rem;margin-bottom:.35rem;color:#e4e4e7}" +
+                ".hr-m input,.hr-m select{width:100%;height:2.6rem;box-sizing:border-box;background:#101013;color:#e4e4e7;" +
+                "border:1px solid rgba(255,255,255,.14);border-radius:.55rem;padding:0 .75rem;font-size:.9rem;color-scheme:dark;outline:none}" +
+                ".hr-m input:focus,.hr-m select:focus{border-color:#6152df}" +
+                ".hr-m-foot{position:relative;display:flex;justify-content:space-between;align-items:center;margin-top:1.25rem;min-height:2.5rem}" +
+                ".hr-m-del{width:2.4rem;height:2.4rem;border-radius:9999px;border:0;background:rgba(255,255,255,.08);color:#f87171;cursor:pointer;font-size:.8rem;font-weight:700;padding:0}" +
+                ".hr-m-del.hr-sure{width:auto;padding:0 .9rem;background:#7f1d1d;color:#fff}" +
+                ".hr-m-save{height:2.4rem;padding:0 1.2rem;border-radius:.55rem;border:0;background:#4f3fb9;color:#fff;font-weight:600;cursor:pointer;font-size:.9rem}" +
+                ".hr-m-save:hover{background:#5b4ac9}" +
+                ".hr-m-save[disabled]{opacity:.55;cursor:default}" +
+                ".hr-m-err{color:#f87171;font-size:.8rem;margin-top:.6rem;min-height:1rem}" +
                 ".hr-mean{margin:0 auto;display:inline-flex;align-items:center;gap:.25rem;font-size:.8rem;font-weight:600;" +
                 "padding:.15rem .5rem;border-radius:9999px;background:rgba(0,0,0,.45);color:#6ee7b7}"
 
@@ -237,7 +256,12 @@ function init() {
                 return text.charAt(0).toUpperCase() + text.slice(1)
             }
 
+            // What was just saved from the menu wins for a couple of minutes, until Seanime's own data catches up
+            var overrides = {}
+
             function listData(card) {
+                var o = overrides[card.getAttribute("data-media-id")]
+                if (o && Date.now() - o.at < 120000) return o.data
                 var raw = card.getAttribute("data-list-data")
                 if (!raw) return null
                 try {
@@ -335,7 +359,8 @@ function init() {
                 var d = cache[id] || null
                 if (!d || isStale(id)) request(id)
                 var raw = card.getAttribute("data-list-data") || ""
-                var sig = id + "|" + raw + "|" + (d ? d.at : 0)
+                var ov = overrides[id]
+                var sig = id + "|" + raw + "|" + (d ? d.at : 0) + "|" + (ov ? ov.at : 0)
                 var over = null
                 for (var i = 0; i < card.children.length; i++) {
                     if (card.children[i].classList && card.children[i].classList.contains("hr-over")) {
@@ -362,7 +387,6 @@ function init() {
                     scheduled = false
                     var cards = document.querySelectorAll(CARD)
                     for (var i = 0; i < cards.length; i++) build(cards[i])
-                    checkDialog()
                 })
             }
 
@@ -396,102 +420,135 @@ function init() {
                 attributeFilter: ["data-list-data", "data-media-id"],
             })
 
-            var lastOpen = { id: "", at: 0 }
             var requestCounter = 0
 
-            // Every message to the plugin gets its own number, so the plugin can ignore a message it already handled
-            function send(bridge) {
-                bridge.setAttribute("data-seq", Date.now() + "-" + (++requestCounter))
-                bridge.click()
-            }
+            // ---------------------------------------------------------------- talking to the plugin
 
-            function toBridge(card, act, extra) {
+            // Every message gets its own number, so the plugin can ignore a message it already handled
+            function ask(act, id, payload, done) {
                 var bridge = document.querySelector("[data-hr-bridge]")
-                if (!bridge) return null
-                var list = card ? listData(card) : null
-                var title = card ? card.querySelector(".hr-jp") : null
+                if (!bridge) {
+                    done(null)
+                    return
+                }
+                var rid = Date.now() + "-" + (++requestCounter)
                 bridge.setAttribute("data-act", act)
-                bridge.setAttribute("data-mid", (card ? card.getAttribute("data-media-id") : lastOpen.id) || "")
-                bridge.setAttribute("data-st", list && list.status ? String(list.status) : "NONE")
-                bridge.setAttribute("data-pr", list && list.progress ? String(list.progress) : "0")
-                bridge.setAttribute("data-sc", list && list.score ? String(list.score) : "0")
-                bridge.setAttribute("data-ti", (card ? (title ? title.textContent : nativeTitle(card)) : "") || "Anime")
-                Object.keys(extra || {}).forEach(function (k) { bridge.setAttribute(k, extra[k]) })
-                return bridge
+                bridge.setAttribute("data-mid", String(id))
+                bridge.setAttribute("data-payload", JSON.stringify(payload || {}))
+                bridge.setAttribute("data-rid", rid)
+                bridge.setAttribute("data-seq", rid)
+                bridge.click()
+                var waited = 0
+                var poll = setInterval(function () {
+                    waited += 120
+                    var b = document.querySelector("[data-hr-bridge]")
+                    if (b && b.getAttribute("data-rrid") === rid) {
+                        clearInterval(poll)
+                        var res = null
+                        try {
+                            res = JSON.parse(b.getAttribute("data-res") || "null")
+                        } catch (e) {
+                            res = null
+                        }
+                        done(res)
+                    } else if (waited > 20000) {
+                        clearInterval(poll)
+                        done(null)
+                    }
+                }, 120)
             }
 
-            // "+" opens Seanime's own AniList window, through the button the page keeps in the hidden card
-            function openEditor(card, tries) {
-                var button = card.querySelector("[data-media-entry-card-hover-popup-footer] button")
-                if (button) {
-                    button.click()
-                    return
+            // ---------------------------------------------------------------- the menu
+
+            var STATUS_LIST = [
+                ["CURRENT", "Watching"],
+                ["PLANNING", "Planning"],
+                ["PAUSED", "Paused"],
+                ["COMPLETED", "Completed"],
+                ["DROPPED", "Dropped"],
+                ["REPEATING", "Repeating"],
+            ]
+
+            function closeMenu() {
+                var open = document.querySelector(".hr-m-back")
+                if (open) open.remove()
+                document.removeEventListener("keydown", onKey, true)
+            }
+
+            function onKey(e) {
+                if (e.key === "Escape") {
+                    e.stopPropagation()
+                    closeMenu()
                 }
-                if (tries < 12) {
-                    setTimeout(function () { openEditor(card, tries + 1) }, 100)
-                    return
-                }
-                // The page's own button never showed up: use the plugin's window instead
-                lastOpen = { id: "", at: 0 }
-                var bridge = toBridge(card, "open")
-                if (bridge) send(bridge)
             }
 
-            function onClick(e) {
-                var target = e.target && e.target.closest ? e.target.closest(".hr-add") : null
-                if (!target) return
-                e.preventDefault()
-                e.stopPropagation()
-                var card = target.closest(CARD)
-                if (!card) return
-                lastOpen = { id: card.getAttribute("data-media-id") || "", at: Date.now() }
-                openEditor(card, 0)
-            }
-            document.addEventListener("click", onClick, true)
+            function openMenu(card) {
+                closeMenu()
+                var id = card.getAttribute("data-media-id")
+                var list = listData(card)
+                var titleEl = card.querySelector(".hr-jp")
+                var title = (titleEl ? titleEl.textContent : nativeTitle(card)) || "Anime"
 
-            // ---------------------------------------------------------------- custom lists inside Seanime's window
+                var back = document.createElement("div")
+                back.className = "hr-m-back"
+                var statusOptions = STATUS_LIST.map(function (s) {
+                    return '<option value="' + s[0] + '">' + s[1] + "</option>"
+                }).join("")
+                back.innerHTML =
+                    '<div class="hr-m" role="dialog" aria-label="AniList">' +
+                    '<button type="button" class="hr-m-x" title="Close">&times;</button>' +
+                    '<div class="hr-m-title"></div>' +
+                    '<div class="hr-m-grid">' +
+                    '<div class="hr-m-field"><label>Status</label><select data-f="status">' + statusOptions + "</select></div>" +
+                    '<div class="hr-m-field"><label>Score</label><input data-f="score" type="number" min="0" max="10" step="0.1"></div>' +
+                    '<div class="hr-m-field"><label>Progress</label><input data-f="progress" type="number" min="0" step="1"></div>' +
+                    '<div class="hr-m-field"><label>Start date</label><input data-f="started" type="date"></div>' +
+                    '<div class="hr-m-field"><label>Completion date</label><input data-f="completed" type="date"></div>' +
+                    '<div class="hr-m-field"><label>Total rewatches</label><input data-f="repeat" type="number" min="0" step="1"></div>' +
+                    "</div>" +
+                    '<div class="hr-m-foot">' +
+                    '<button type="button" class="hr-m-del" title="Remove from my list" style="visibility:hidden">&#128465;</button>' +
+                    '<div class="hr-lists" style="display:none"><button type="button" class="hr-lists-btn">Custom lists</button><div class="hr-lists-pop" hidden></div></div>' +
+                    '<button type="button" class="hr-m-save" disabled>Save</button>' +
+                    "</div>" +
+                    '<div class="hr-m-err"></div>' +
+                    "</div>"
+                document.body.appendChild(back)
 
-            function injectLists(dialog) {
-                if (dialog.querySelector("[data-hr-lists]")) return
-                var form = dialog.querySelector("form[data-anilist-media-entry-modal-form]")
-                var save = form ? form.querySelector('button[type="submit"]') : null
-                if (!save || !save.parentElement) return
-                var mediaId = lastOpen.id
-                lastOpen.at = 0
-                var footer = save.parentElement
-                footer.style.position = "relative"
-                footer.style.zIndex = "5"
+                var panel = back.querySelector(".hr-m")
+                var field = function (name) { return panel.querySelector('[data-f="' + name + '"]') }
+                panel.querySelector(".hr-m-title").textContent = title
+                field("status").value = list && list.status ? String(list.status) : "PLANNING"
+                field("score").value = list && list.score > 0 ? String(Math.round(list.score) / 10) : ""
+                field("progress").value = list && list.progress ? String(list.progress) : "0"
+                field("repeat").value = "0"
 
-                var box = document.createElement("div")
-                box.className = "hr-lists"
-                box.setAttribute("data-hr-lists", "")
-                box.style.display = "none"
-                box.innerHTML = '<button type="button" class="hr-lists-btn">Custom lists</button><div class="hr-lists-pop" hidden></div>'
-                footer.appendChild(box)
-                var button = box.querySelector(".hr-lists-btn")
-                var pop = box.querySelector(".hr-lists-pop")
-
+                var saveBtn = panel.querySelector(".hr-m-save")
+                var delBtn = panel.querySelector(".hr-m-del")
+                var err = panel.querySelector(".hr-m-err")
+                var box = panel.querySelector(".hr-lists")
+                var listBtn = panel.querySelector(".hr-lists-btn")
+                var pop = panel.querySelector(".hr-lists-pop")
                 var names = []
                 var selected = {}
+                var entryId = 0
                 var loaded = false
-                var dirty = false
 
                 function label() {
                     var n = names.filter(function (name) { return selected[name] }).length
-                    button.textContent = n ? "Custom lists (" + n + ")" : "Custom lists"
+                    listBtn.textContent = n ? "Custom lists (" + n + ")" : "Custom lists"
                 }
 
-                function fill() {
+                function fillLists() {
                     pop.innerHTML = ""
                     names.forEach(function (name) {
                         var row = document.createElement("label")
                         row.className = "hr-lists-row"
                         var input = document.createElement("input")
                         input.type = "checkbox"
-                        input.checked = !!selected[name]
+                                                input.checked = !!selected[name]
                         input.addEventListener("change", function () {
                             selected[name] = input.checked
-                            dirty = true
                             label()
                         })
                         var text = document.createElement("span")
@@ -503,67 +560,134 @@ function init() {
                     label()
                 }
 
-                button.addEventListener("click", function (ev) {
-                    ev.preventDefault()
-                    ev.stopPropagation()
+                listBtn.addEventListener("click", function (e) {
+                    e.stopPropagation()
                     pop.hidden = !pop.hidden
                 })
-                dialog.addEventListener("click", function (ev) {
-                    if (!box.contains(ev.target)) pop.hidden = true
+                panel.addEventListener("click", function (e) {
+                    if (!box.contains(e.target)) pop.hidden = true
+                })
+                back.addEventListener("mousedown", function (e) {
+                    if (e.target === back) closeMenu()
+                })
+                panel.querySelector(".hr-m-x").addEventListener("click", closeMenu)
+                panel.addEventListener("keydown", function (e) {
+                    if (e.key !== "Escape") e.stopPropagation()
+                })
+                document.addEventListener("keydown", onKey, true)
+
+                // The exact entry and the custom lists come from AniList, through the plugin
+                ask("load", id, {}, function (res) {
+                    if (!document.body.contains(back)) return
+                    if (res && res.ok) {
+                        loaded = true
+                        entryId = res.entryId || 0
+                        names = res.names || []
+                        ;(res.lists || []).forEach(function (name) { selected[name] = true })
+                        if (res.found) {
+                            field("status").value = res.status || field("status").value
+                            field("score").value = res.score ? String(res.score / 10) : ""
+                            field("progress").value = String(res.progress || 0)
+                            field("started").value = res.started || ""
+                            field("completed").value = res.completed || ""
+                            field("repeat").value = String(res.repeat || 0)
+                        }
+                        if (names.length) {
+                            fillLists()
+                            box.style.display = ""
+                        }
+                        if (res.found) delBtn.style.visibility = "visible"
+                    }
+                    saveBtn.disabled = false
+                })
+                // Do not wait forever when the plugin cannot answer
+                setTimeout(function () { saveBtn.disabled = false }, 4000)
+
+                function failed(message) {
+                    err.textContent = message || "Something went wrong."
+                    saveBtn.disabled = false
+                    saveBtn.textContent = "Save"
+                }
+
+                saveBtn.addEventListener("click", function () {
+                    err.textContent = ""
+                    var score = Math.max(0, Math.min(10, Number(String(field("score").value).replace(",", ".")) || 0))
+                    var progress = Math.max(0, parseInt(field("progress").value, 10) || 0)
+                    var repeat = Math.max(0, parseInt(field("repeat").value, 10) || 0)
+                    var payload = {
+                        loaded: loaded,
+                        status: field("status").value || "PLANNING",
+                        score: Math.round(score * 10),
+                        progress: progress,
+                        repeat: repeat,
+                        started: field("started").value || "",
+                        completed: field("completed").value || "",
+                        lists: names.filter(function (name) { return selected[name] }),
+                        hasLists: names.length > 0,
+                    }
+                    saveBtn.disabled = true
+                    saveBtn.textContent = "Saving..."
+                    ask("save", id, payload, function (res) {
+                        if (!res || !res.ok) {
+                            failed(res && res.error ? res.error : "Could not save. Is the plugin running?")
+                            return
+                        }
+                        overrides[id] = { at: Date.now(), data: { status: payload.status, progress: payload.progress, score: payload.score } }
+                        scan()
+                        closeMenu()
+                    })
                 })
 
-                // Ask the plugin for the lists, and wait for its answer
-                var rid = String(++requestCounter) + "-" + Date.now()
-                var bridge = toBridge(null, "lists", { "data-rid": rid })
-                if (!bridge) return
-                bridge.setAttribute("data-mid", mediaId)
-                send(bridge)
-                var waited = 0
-                var poll = setInterval(function () {
-                    waited += 150
-                    if (!document.body.contains(box) || waited > 12000) {
-                        clearInterval(poll)
+                var sureTimer = null
+                delBtn.addEventListener("click", function () {
+                    if (!delBtn.classList.contains("hr-sure")) {
+                        delBtn.classList.add("hr-sure")
+                        delBtn.textContent = "Remove? Click again"
+                        sureTimer = setTimeout(function () {
+                            delBtn.classList.remove("hr-sure")
+                            delBtn.innerHTML = "&#128465;"
+                        }, 3000)
                         return
                     }
-                    var b = document.querySelector("[data-hr-bridge]")
-                    if (!b || b.getAttribute("data-rrid") !== rid) return
-                    clearInterval(poll)
-                    try {
-                        names = JSON.parse(b.getAttribute("data-names") || "[]")
-                        var picked = JSON.parse(b.getAttribute("data-sel") || "[]")
-                        picked.forEach(function (name) { selected[name] = true })
-                    } catch (e) {
-                        names = []
-                    }
-                    if (!names.length) return
-                    loaded = true
-                    fill()
-                    box.style.display = ""
-                }, 150)
-
-                // When the page's own Save is pressed, save the custom lists too, once the entry exists
-                form.addEventListener("submit", function () {
-                    if (!loaded || !dirty) return
-                    var picked = names.filter(function (name) { return selected[name] })
-                    dirty = false
-                    setTimeout(function () {
-                        var b = document.querySelector("[data-hr-bridge]")
-                        if (!b) return
-                        b.setAttribute("data-act", "setlists")
-                        b.setAttribute("data-mid", mediaId)
-                        b.setAttribute("data-sel", JSON.stringify(picked))
-                        send(b)
-                    }, 1200)
+                    clearTimeout(sureTimer)
+                    delBtn.disabled = true
+                    ask("delete", id, { entryId: entryId }, function (res) {
+                        if (!res || !res.ok) {
+                            delBtn.disabled = false
+                            failed(res && res.error ? res.error : "Could not remove it.")
+                            return
+                        }
+                        overrides[id] = { at: Date.now(), data: null }
+                        scan()
+                        closeMenu()
+                    })
                 })
             }
 
-            function checkDialog() {
-                if (!lastOpen.id || Date.now() - lastOpen.at > 15000) return
-                var form = document.querySelector('[role="dialog"] form[data-anilist-media-entry-modal-form]')
-                if (!form) return
-                var dialog = form.closest('[role="dialog"]')
-                if (dialog) injectLists(dialog)
+            // "+" on an anime that is not on the list: add it to Planning first, if that option is on
+            function onClick(e) {
+                var target = e.target && e.target.closest ? e.target.closest(".hr-add") : null
+                if (!target) return
+                e.preventDefault()
+                e.stopPropagation()
+                var card = target.closest(CARD)
+                if (!card) return
+                var bridge = document.querySelector("[data-hr-bridge]")
+                var instant = bridge && bridge.getAttribute("data-instant") === "1"
+                if (instant && !listData(card)) {
+                    var id = card.getAttribute("data-media-id")
+                    ask("instant", id, {}, function (res) {
+                        if (res && res.ok) {
+                            overrides[id] = { at: Date.now(), data: { status: "PLANNING", progress: 0, score: 0 } }
+                            scan()
+                        }
+                        openMenu(card)
+                    })
+                    return
+                }
+                openMenu(card)
             }
+            document.addEventListener("click", onClick, true)
 
             // The time left changes: write it again when the card is hovered
             var lastHover = null
@@ -581,6 +705,7 @@ function init() {
             window.__hrDispose = function () {
                 observer.disconnect()
                 document.removeEventListener("click", onClick, true)
+                closeMenu()
                 document.removeEventListener("mouseover", onOver, true)
                 window.__hrClient = ""
             }
@@ -588,31 +713,11 @@ function init() {
             scan()
         }
 
-        const STATUS_OPTIONS = [
-            { label: "Planning", value: "PLANNING" },
-            { label: "Watching", value: "CURRENT" },
-            { label: "Completed", value: "COMPLETED" },
-            { label: "Rewatching", value: "REPEATING" },
-            { label: "Paused", value: "PAUSED" },
-            { label: "Dropped", value: "DROPPED" },
-        ]
         const BRIDGE = "[data-hr-bridge]"
-        const target = ctx.state(null)
-        const statusRef = ctx.fieldRef("PLANNING")
-        const scoreRef = ctx.fieldRef("")
-        const progressRef = ctx.fieldRef("0")
-        const modal = ctx.newModal({ title: "Hover Redesign 1.3.1" })
+        const ICON = "https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/icon.png"
 
-        // Custom lists can only be changed with a direct AniList request that uses the token Seanime already holds
-        const MAX_LISTS = 24
-        const listRefs = []
-        for (let i = 0; i < MAX_LISTS; i++) listRefs.push(ctx.fieldRef(false))
-        const listNames = ctx.state([])
-        const listSummary = ctx.state("None")
-        const listLoading = ctx.state(false)
-        let initialLists = []
-        let loadId = 0
-
+        // The page and the plugin talk through a hidden element: the page writes a request on it and clicks it,
+        // the plugin answers by writing on it as well.
         function getToken() {
             try {
                 return String($database.anilist.getToken() || "")
@@ -628,7 +733,7 @@ function init() {
             return res && res.data ? res.data : res
         }
 
-        // AniList can hand back empty or non-text names, and a checkbox without a label crashes the window
+        // AniList can hand back empty or non-text names
         function cleanNames(list) {
             const out = []
             ;(list || []).forEach((n) => {
@@ -638,29 +743,46 @@ function init() {
             return out
         }
 
-        function selectedLists() {
-            return listNames.get().filter((n, i) => i < MAX_LISTS && !!listRefs[i].current)
+        function pad(n) {
+            return n < 10 ? "0" + n : String(n)
         }
 
-        function updateSummary() {
-            const picked = selectedLists()
-            listSummary.set(picked.length ? picked.join(", ") : "None")
+        function dateText(d) {
+            return d && d.year && d.month && d.day ? d.year + "-" + pad(d.month) + "-" + pad(d.day) : ""
         }
 
-        ctx.registerEventHandler("hr-list-change", () => updateSummary())
+        function toFuzzy(text) {
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""))
+            return m ? { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) } : { year: null, month: null, day: null }
+        }
 
         function readRemote(mediaId) {
             const data = gql(
-                "query($id:Int){Media(id:$id){mediaListEntry{status score(format:POINT_100) progress customLists(asArray:true)}} Viewer{mediaListOptions{animeList{customLists}}}}",
+                "query($id:Int){Media(id:$id){mediaListEntry{id status score(format:POINT_100) progress repeat startedAt{year month day} completedAt{year month day} customLists(asArray:true)}} Viewer{mediaListOptions{animeList{customLists}}}}",
                 { id: Number(mediaId) },
             )
             const entry = data.Media && data.Media.mediaListEntry
-            const result = { found: !!entry, status: "", score: 0, progress: 0, lists: [], names: [] }
-            result.names = cleanNames((((data.Viewer || {}).mediaListOptions || {}).animeList || {}).customLists || [])
+            const result = {
+                ok: true,
+                found: !!entry,
+                entryId: 0,
+                status: "",
+                score: 0,
+                progress: 0,
+                repeat: 0,
+                started: "",
+                completed: "",
+                lists: [],
+                names: cleanNames((((data.Viewer || {}).mediaListOptions || {}).animeList || {}).customLists || []),
+            }
             if (entry) {
+                result.entryId = entry.id || 0
                 result.status = entry.status || ""
                 result.score = entry.score || 0
                 result.progress = entry.progress || 0
+                result.repeat = entry.repeat || 0
+                result.started = dateText(entry.startedAt)
+                result.completed = dateText(entry.completedAt)
                 const cl = entry.customLists || []
                 result.lists = cleanNames(Array.isArray(cl)
                     ? cl.filter((c) => c && c.enabled).map((c) => c.name)
@@ -669,71 +791,7 @@ function init() {
             return result
         }
 
-        function applyLists(names, lists) {
-            names = names.slice(0, MAX_LISTS)
-            initialLists = lists.slice()
-            listNames.set(names)
-            for (let i = 0; i < MAX_LISTS; i++) listRefs[i].setValue(names[i] !== undefined && lists.indexOf(names[i]) > -1)
-            listSummary.set(lists.length ? lists.join(", ") : "None")
-        }
-
-        modal.render(() => {
-            const current = target.get()
-            const names = listNames.get()
-            const lists = names.length ? [
-                modal.text("Add to custom lists", { style: { fontSize: "0.875rem", fontWeight: "500" } }),
-                modal.dropdownMenu({
-                    trigger: modal.button(listSummary.get(), {
-                        intent: "gray-outline",
-                        style: { width: "min(28rem, 80vw)", justifyContent: "flex-start", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-                    }),
-                    items: names.map((name, i) => modal.div([
-                        modal.checkbox(name, { fieldRef: listRefs[i], onChange: "hr-list-change" }),
-                    ], { style: { padding: "0.4rem 0.75rem" } })),
-                }),
-            ] : listLoading.get() ? [
-                modal.text("Add to custom lists", { style: { fontSize: "0.875rem", fontWeight: "500" } }),
-                modal.button("Loading your lists...", { intent: "gray-outline", disabled: true, style: { width: "min(28rem, 80vw)", justifyContent: "flex-start" } }),
-            ] : []
-            return modal.stack([
-                modal.text(String(current && current.title ? current.title : "Anime"), { style: { fontWeight: "600" } }),
-                modal.select("Status", { fieldRef: statusRef, options: STATUS_OPTIONS }),
-                modal.flex([
-                    modal.input("Score (0-10)", { fieldRef: scoreRef }),
-                    modal.input("Progress", { fieldRef: progressRef }),
-                ], { gap: 2 }),
-            ].concat(lists, [modal.button("Save", { onClick: "hr-save", intent: "primary" })]), { gap: 3 })
-        })
-
-        ctx.registerEventHandler("hr-save", () => {
-            const current = target.get()
-            if (!current) return
-            const progress = Math.max(0, parseInt(String(progressRef.current), 10) || 0)
-            const score = Math.max(0, Math.min(10, Number(String(scoreRef.current).replace(",", ".")) || 0))
-            try {
-                $anilist.updateEntry(current.id, String(statusRef.current || "PLANNING"), Math.round(score * 10), progress, undefined, undefined)
-                let listError = ""
-                if (listNames.get().length) {
-                    const selected = selectedLists()
-                    const changed = selected.length !== initialLists.length || selected.some((n) => initialLists.indexOf(n) < 0)
-                    if (changed) {
-                        try {
-                            gql("mutation($mediaId:Int,$customLists:[String]){SaveMediaListEntry(mediaId:$mediaId,customLists:$customLists){id}}",
-                                { mediaId: Number(current.id), customLists: selected })
-                        }
-                        catch (e) {
-                            listError = String(e)
-                        }
-                    }
-                }
-                if (listError) ctx.toast.error("Saved, but the custom lists failed: " + listError)
-                else ctx.toast.success("AniList updated")
-            }
-            catch (e) {
-                ctx.toast.error("Could not update AniList: " + e)
-                return
-            }
-            modal.close()
+        function refreshLater() {
             ctx.setTimeout(() => {
                 try {
                     $anilist.refreshAnimeCollection()
@@ -742,46 +800,106 @@ function init() {
                     console.warn("Could not refresh the collection", e)
                 }
             }, 300)
-        })
+        }
 
-        function openWindow(id, title, status, progress, score) {
-            target.set({ id: id, title: title })
-            statusRef.setValue(status || "PLANNING")
-            progressRef.setValue(progress)
-            scoreRef.setValue(score > 0 ? String(Math.round(score) / 10) : "")
-            applyLists([], [])
-            const hasToken = !!getToken()
-            listLoading.set(hasToken)
-            modal.open()
-            if (!hasToken) return
+        const SAVE_MUTATION = "mutation($mediaId:Int,$status:MediaListStatus,$scoreRaw:Int,$progress:Int,$repeat:Int,$startedAt:FuzzyDateInput,$completedAt:FuzzyDateInput,$customLists:[String]){SaveMediaListEntry(mediaId:$mediaId,status:$status,scoreRaw:$scoreRaw,progress:$progress,repeat:$repeat,startedAt:$startedAt,completedAt:$completedAt,customLists:$customLists){id}}"
 
-            // The exact data and the custom lists, a moment later so the window never waits
-            const mine = ++loadId
-            ctx.setTimeout(() => {
-                if (mine !== loadId) return
+        function save(id, p) {
+            const status = String(p.status || "PLANNING")
+            const score = Math.max(0, Math.min(100, Math.round(Number(p.score) || 0)))
+            const progress = Math.max(0, parseInt(p.progress, 10) || 0)
+            // With the token, everything is saved in one request: dates, rewatches and custom lists too
+            if (p.loaded && getToken()) {
+                const variables = {
+                    mediaId: id,
+                    status: status,
+                    scoreRaw: score,
+                    progress: progress,
+                    repeat: Math.max(0, parseInt(p.repeat, 10) || 0),
+                    startedAt: toFuzzy(p.started),
+                    completedAt: toFuzzy(p.completed),
+                }
+                if (p.hasLists) variables.customLists = cleanNames(p.lists)
+                gql(SAVE_MUTATION, variables)
+            }
+            else {
+                $anilist.updateEntry(id, status, score, progress, undefined, undefined)
+            }
+            refreshLater()
+        }
+
+        async function handle(el) {
+            const read = async (name, fallback) => {
                 try {
-                    const info = readRemote(id)
-                    if (mine === loadId) {
-                        applyLists(info.names, info.lists)
-                        if (info.found) {
-                            statusRef.setValue(info.status || "PLANNING")
-                            progressRef.setValue(String(info.progress || 0))
-                            scoreRef.setValue(info.score ? String(info.score / 10) : "")
-                        }
-                    }
+                    const value = await el.getDataAttribute(name)
+                    return value === undefined || value === null || value === "" ? fallback : String(value)
                 }
                 catch (e) {
-                    console.warn("Could not read the custom lists", e)
+                    return fallback
                 }
-                if (mine === loadId) {
-                    listLoading.set(false)
-                    modal.update()
+            }
+            // Each page load adds another copy of this listener, so a message must only be handled once
+            const seq = await read("seq", "")
+            if (!seq || seq === handledSeq) return
+            handledSeq = seq
+
+            const act = await read("act", "")
+            const id = Number(await read("mid", "0"))
+            const rid = await read("rid", "")
+            let payload = {}
+            try {
+                payload = JSON.parse(await read("payload", "{}"))
+            }
+            catch (e) {
+                payload = {}
+            }
+            if (!id || !rid) return
+
+            let res = { ok: false, error: "Unknown request" }
+            try {
+                if (act === "load") {
+                    res = getToken() ? readRemote(id) : { ok: false, error: "No AniList token" }
                 }
-            }, 30)
+                else if (act === "save") {
+                    save(id, payload)
+                    ctx.toast.success("AniList updated")
+                    res = { ok: true }
+                }
+                else if (act === "delete") {
+                    const entryId = Number(payload.entryId) || 0
+                    if (!entryId) throw new Error("The entry was not found")
+                    gql("mutation($id:Int){DeleteMediaListEntry(id:$id){deleted}}", { id: entryId })
+                    ctx.toast.success("Removed from your list")
+                    refreshLater()
+                    res = { ok: true }
+                }
+                else if (act === "instant") {
+                    if (getToken()) gql(SAVE_MUTATION, { mediaId: id, status: "PLANNING" })
+                    else $anilist.updateEntry(id, "PLANNING", 0, 0, undefined, undefined)
+                    ctx.toast.success("Added to Planning")
+                    refreshLater()
+                    res = { ok: true }
+                }
+            }
+            catch (e) {
+                res = { ok: false, error: String(e && e.message ? e.message : e) }
+                if (act !== "load") ctx.toast.error("AniList: " + res.error)
+            }
+            el.setAttribute("data-res", JSON.stringify(res))
+            el.setAttribute("data-rrid", rid)
         }
 
         let setupRunning = false
         let handledSeq = ""
+
+        function stored() {
+            try {
+                return !!$storage.get("instantPlanning")
+            }
+            catch (e) {
+                return false
+            }
+        }
 
         async function setup() {
             // Page ready and tab ready can both fire at once: only one bridge, and so one handler, may be made
@@ -797,87 +915,53 @@ function init() {
 
         async function build() {
             if (await ctx.dom.queryOne(BRIDGE)) return
-            // The injected script clicks this hidden element when "+" is pressed
             const bridge = await ctx.dom.createElement("div")
             bridge.setAttribute("data-hr-bridge", "")
+            bridge.setAttribute("data-instant", stored() ? "1" : "0")
             bridge.setCssText("display:none")
             ctx.dom.asElement(bridge.id).addEventListener("click", async () => {
                 try {
                     const el = await ctx.dom.queryOne(BRIDGE)
-                    if (!el) return
-                    const read = async (name, fallback) => {
-                        try {
-                            const value = await el.getDataAttribute(name)
-                            return value === undefined || value === null || value === "" ? fallback : String(value)
-                        }
-                        catch (e) {
-                            return fallback
-                        }
-                    }
-                    // Each page load adds another copy of this listener, so a message must only be handled once
-                    const seq = await read("seq", "")
-                    if (!seq || seq === handledSeq) return
-                    handledSeq = seq
-                    const act = await read("act", "open")
-                    const id = Number(await read("mid", "0"))
-                    if (!id) return
-
-                    // The page asks for the custom lists to show inside Seanime's own window
-                    if (act === "lists") {
-                        const rid = await read("rid", "")
-                        let names = []
-                        let picked = []
-                        if (getToken()) {
-                            try {
-                                const info = readRemote(id)
-                                names = info.names
-                                picked = info.lists
-                            }
-                            catch (e) {
-                                console.warn("Could not read the custom lists", e)
-                            }
-                        }
-                        el.setAttribute("data-names", JSON.stringify(names))
-                        el.setAttribute("data-sel", JSON.stringify(picked))
-                        el.setAttribute("data-rrid", rid)
-                        return
-                    }
-
-                    // The page saved the entry: now save the custom lists that were ticked
-                    if (act === "setlists") {
-                        let picked = []
-                        try {
-                            picked = cleanNames(JSON.parse(await read("sel", "[]")))
-                        }
-                        catch (e) {
-                            picked = []
-                        }
-                        try {
-                            gql("mutation($mediaId:Int,$customLists:[String]){SaveMediaListEntry(mediaId:$mediaId,customLists:$customLists){id}}",
-                                { mediaId: id, customLists: picked })
-                            ctx.toast.success("Custom lists updated")
-                        }
-                        catch (e) {
-                            ctx.toast.error("Could not update the custom lists: " + e)
-                        }
-                        return
-                    }
-
-                    // Fallback window, used only when Seanime's own window cannot be opened
-                    const status = await read("st", "NONE")
-                    const progress = await read("pr", "0")
-                    const score = Number(await read("sc", "0")) || 0
-                    const title = await read("ti", "Anime")
-                    openWindow(id, title, status === "NONE" ? "" : status, progress, score)
+                    if (el) await handle(el)
                 }
                 catch (e) {
-                    ctx.toast.error("Could not open the AniList window: " + e)
+                    console.warn("Could not handle the request", e)
                 }
             })
 
             const script = await ctx.dom.createElement("script")
             script.setProperty("text", "(" + String(hrClient) + ")()")
         }
+
+        // ------------------------------------------------------------------ option
+
+        const instantRef = ctx.fieldRef(stored() ? "on" : "off")
+        const tray = ctx.newTray({ iconUrl: ICON, withContent: true, width: "20rem" })
+
+        ctx.registerEventHandler("hr-instant", async (event) => {
+            const value = event && event.value ? event.value : instantRef.current
+            const on = String(value) === "on"
+            try {
+                $storage.set("instantPlanning", on)
+            }
+            catch (e) {
+                console.warn("Could not save the option", e)
+            }
+            const el = await ctx.dom.queryOne(BRIDGE)
+            if (el) el.setAttribute("data-instant", on ? "1" : "0")
+        })
+
+        tray.render(() => tray.stack([
+            tray.text("Hover Redesign", { style: { fontWeight: "600", fontSize: "1rem" } }),
+            tray.select("When I press + on an anime that is not on my list", {
+                fieldRef: instantRef,
+                onChange: "hr-instant",
+                options: [
+                    { label: "Open the menu first (nothing is added until Save)", value: "off" },
+                    { label: "Add it to Planning right away, then open the menu", value: "on" },
+                ],
+            }),
+        ], { gap: 3 }))
 
         ctx.dom.onReady(() => {
             setup()
