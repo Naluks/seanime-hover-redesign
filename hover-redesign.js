@@ -10,8 +10,18 @@
 function init() {
     $ui.register((ctx) => {
         function hrClient() {
-            if (window.__hrClient) return
-            window.__hrClient = true
+            var VERSION = "1.2.1"
+            if (window.__hrClient === VERSION) return
+            // An older copy of this script is still running in the page: stop it and clean up after it
+            if (typeof window.__hrDispose === "function") {
+                try {
+                    window.__hrDispose()
+                } catch (e) {
+                    // nothing to stop
+                }
+            }
+            Array.prototype.forEach.call(document.querySelectorAll("[data-hr-style], .hr-over"), function (el) { el.remove() })
+            window.__hrClient = VERSION
 
             var CARD = '[data-media-entry-card-container][data-media-type="anime"]'
             var CACHE_KEY = "hover-redesign-cache-v1"
@@ -351,7 +361,7 @@ function init() {
             style.textContent = CSS
             document.head.appendChild(style)
 
-            new MutationObserver(function (records) {
+            var observer = new MutationObserver(function (records) {
                 for (var i = 0; i < records.length; i++) {
                     var r = records[i]
                     if (r.target.closest && r.target.closest(".hr-over")) continue
@@ -366,7 +376,8 @@ function init() {
                     scan()
                     return
                 }
-            }).observe(document.body, {
+            })
+            observer.observe(document.body, {
                 childList: true,
                 subtree: true,
                 attributes: true,
@@ -374,7 +385,7 @@ function init() {
             })
 
             // "+" asks the plugin to open the AniList window: the page hands over the anime through a hidden element
-            document.addEventListener("click", function (e) {
+            function onClick(e) {
                 var target = e.target && e.target.closest ? e.target.closest(".hr-add") : null
                 if (!target) return
                 e.preventDefault()
@@ -390,11 +401,12 @@ function init() {
                 bridge.setAttribute("data-sc", list && list.score ? String(list.score) : "0")
                 bridge.setAttribute("data-ti", (title ? title.textContent : nativeTitle(card)) || "Anime")
                 bridge.click()
-            }, true)
+            }
+            document.addEventListener("click", onClick, true)
 
             // The time left changes: write it again when the card is hovered
             var lastHover = null
-            document.addEventListener("mouseover", function (e) {
+            function onOver(e) {
                 var card = e.target && e.target.closest ? e.target.closest(CARD) : null
                 if (!card || card === lastHover) return
                 lastHover = card
@@ -402,7 +414,15 @@ function init() {
                 if (!el || !el.getAttribute("data-at")) return
                 var text = nextText({ airingAt: Number(el.getAttribute("data-at")), episode: el.getAttribute("data-ep") })
                 if (text) el.textContent = text
-            }, true)
+            }
+            document.addEventListener("mouseover", onOver, true)
+
+            window.__hrDispose = function () {
+                observer.disconnect()
+                document.removeEventListener("click", onClick, true)
+                document.removeEventListener("mouseover", onOver, true)
+                window.__hrClient = ""
+            }
 
             scan()
         }
@@ -420,7 +440,7 @@ function init() {
         const statusRef = ctx.fieldRef("PLANNING")
         const scoreRef = ctx.fieldRef("")
         const progressRef = ctx.fieldRef("0")
-        const modal = ctx.newModal({ title: "AniList" })
+        const modal = ctx.newModal({ title: "Hover Redesign 1.2.1" })
 
         // Custom lists can only be changed with a direct AniList request that uses the token Seanime already holds
         const MAX_LISTS = 24
@@ -609,12 +629,21 @@ function init() {
                 try {
                     const el = await ctx.dom.queryOne(BRIDGE)
                     if (!el) return
-                    const id = Number(await el.getDataAttribute("mid"))
+                    const read = async (name, fallback) => {
+                        try {
+                            const value = await el.getDataAttribute(name)
+                            return value === undefined || value === null || value === "" ? fallback : String(value)
+                        }
+                        catch (e) {
+                            return fallback
+                        }
+                    }
+                    const id = Number(await read("mid", "0"))
                     if (!id) return
-                    const status = String(await el.getDataAttribute("st") || "")
-                    const progress = String(await el.getDataAttribute("pr") || "0")
-                    const score = Number(await el.getDataAttribute("sc")) || 0
-                    const title = String(await el.getDataAttribute("ti") || "Anime")
+                    const status = await read("st", "NONE")
+                    const progress = await read("pr", "0")
+                    const score = Number(await read("sc", "0")) || 0
+                    const title = await read("ti", "Anime")
                     openWindow(id, title, status === "NONE" ? "" : status, progress, score)
                 }
                 catch (e) {
