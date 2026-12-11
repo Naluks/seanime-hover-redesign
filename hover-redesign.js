@@ -10,7 +10,7 @@
 function init() {
     $ui.register((ctx) => {
         function hrClient() {
-            var VERSION = "1.2.1"
+            var VERSION = "1.3.1"
             if (window.__hrClient === VERSION) return
             // An older copy of this script is still running in the page: stop it and clean up after it
             if (typeof window.__hrDispose === "function") {
@@ -76,6 +76,17 @@ function init() {
                 ".hr-btn{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;flex:none;width:2rem;height:2rem;" +
                 "border-radius:.5rem;background:rgba(255,255,255,.16);color:#fff;cursor:pointer;text-decoration:none;border:0;padding:0}" +
                 ".hr-btn:hover{background:rgba(255,255,255,.3);color:#fff}" +
+                ".hr-lists{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}" +
+                ".hr-lists-btn{height:2.25rem;padding:0 .8rem;border-radius:.5rem;border:1px solid rgba(255,255,255,.14);" +
+                "background:rgba(255,255,255,.06);color:#e4e4e7;font-size:.8rem;cursor:pointer;white-space:nowrap}" +
+                ".hr-lists-btn:hover{background:rgba(255,255,255,.12)}" +
+                ".hr-lists-pop{position:absolute;bottom:calc(100% + .4rem);left:50%;transform:translateX(-50%);min-width:12rem;max-width:20rem;" +
+                "max-height:13rem;overflow:auto;background:#0c0c0f;border:1px solid rgba(255,255,255,.14);border-radius:.6rem;padding:.3rem;" +
+                "z-index:100;box-shadow:0 8px 24px rgba(0,0,0,.6)}" +
+                ".hr-lists-pop[hidden]{display:none}" +
+                ".hr-lists-row{display:flex;align-items:center;gap:.5rem;padding:.4rem .5rem;border-radius:.4rem;cursor:pointer;font-size:.85rem;color:#e4e4e7}" +
+                ".hr-lists-row:hover{background:rgba(255,255,255,.08)}" +
+                ".hr-lists-row input{accent-color:#6152df;cursor:pointer}" +
                 ".hr-mean{margin:0 auto;display:inline-flex;align-items:center;gap:.25rem;font-size:.8rem;font-weight:600;" +
                 "padding:.15rem .5rem;border-radius:9999px;background:rgba(0,0,0,.45);color:#6ee7b7}"
 
@@ -351,6 +362,7 @@ function init() {
                     scheduled = false
                     var cards = document.querySelectorAll(CARD)
                     for (var i = 0; i < cards.length; i++) build(cards[i])
+                    checkDialog()
                 })
             }
 
@@ -384,25 +396,174 @@ function init() {
                 attributeFilter: ["data-list-data", "data-media-id"],
             })
 
-            // "+" asks the plugin to open the AniList window: the page hands over the anime through a hidden element
+            var lastOpen = { id: "", at: 0 }
+            var requestCounter = 0
+
+            // Every message to the plugin gets its own number, so the plugin can ignore a message it already handled
+            function send(bridge) {
+                bridge.setAttribute("data-seq", Date.now() + "-" + (++requestCounter))
+                bridge.click()
+            }
+
+            function toBridge(card, act, extra) {
+                var bridge = document.querySelector("[data-hr-bridge]")
+                if (!bridge) return null
+                var list = card ? listData(card) : null
+                var title = card ? card.querySelector(".hr-jp") : null
+                bridge.setAttribute("data-act", act)
+                bridge.setAttribute("data-mid", (card ? card.getAttribute("data-media-id") : lastOpen.id) || "")
+                bridge.setAttribute("data-st", list && list.status ? String(list.status) : "NONE")
+                bridge.setAttribute("data-pr", list && list.progress ? String(list.progress) : "0")
+                bridge.setAttribute("data-sc", list && list.score ? String(list.score) : "0")
+                bridge.setAttribute("data-ti", (card ? (title ? title.textContent : nativeTitle(card)) : "") || "Anime")
+                Object.keys(extra || {}).forEach(function (k) { bridge.setAttribute(k, extra[k]) })
+                return bridge
+            }
+
+            // "+" opens Seanime's own AniList window, through the button the page keeps in the hidden card
+            function openEditor(card, tries) {
+                var button = card.querySelector("[data-media-entry-card-hover-popup-footer] button")
+                if (button) {
+                    button.click()
+                    return
+                }
+                if (tries < 12) {
+                    setTimeout(function () { openEditor(card, tries + 1) }, 100)
+                    return
+                }
+                // The page's own button never showed up: use the plugin's window instead
+                lastOpen = { id: "", at: 0 }
+                var bridge = toBridge(card, "open")
+                if (bridge) send(bridge)
+            }
+
             function onClick(e) {
                 var target = e.target && e.target.closest ? e.target.closest(".hr-add") : null
                 if (!target) return
                 e.preventDefault()
                 e.stopPropagation()
                 var card = target.closest(CARD)
-                var bridge = document.querySelector("[data-hr-bridge]")
-                if (!card || !bridge) return
-                var list = listData(card)
-                var title = card.querySelector(".hr-jp")
-                bridge.setAttribute("data-mid", card.getAttribute("data-media-id") || "")
-                bridge.setAttribute("data-st", list && list.status ? String(list.status) : "NONE")
-                bridge.setAttribute("data-pr", list && list.progress ? String(list.progress) : "0")
-                bridge.setAttribute("data-sc", list && list.score ? String(list.score) : "0")
-                bridge.setAttribute("data-ti", (title ? title.textContent : nativeTitle(card)) || "Anime")
-                bridge.click()
+                if (!card) return
+                lastOpen = { id: card.getAttribute("data-media-id") || "", at: Date.now() }
+                openEditor(card, 0)
             }
             document.addEventListener("click", onClick, true)
+
+            // ---------------------------------------------------------------- custom lists inside Seanime's window
+
+            function injectLists(dialog) {
+                if (dialog.querySelector("[data-hr-lists]")) return
+                var form = dialog.querySelector("form[data-anilist-media-entry-modal-form]")
+                var save = form ? form.querySelector('button[type="submit"]') : null
+                if (!save || !save.parentElement) return
+                var mediaId = lastOpen.id
+                lastOpen.at = 0
+                var footer = save.parentElement
+                footer.style.position = "relative"
+                footer.style.zIndex = "5"
+
+                var box = document.createElement("div")
+                box.className = "hr-lists"
+                box.setAttribute("data-hr-lists", "")
+                box.style.display = "none"
+                box.innerHTML = '<button type="button" class="hr-lists-btn">Custom lists</button><div class="hr-lists-pop" hidden></div>'
+                footer.appendChild(box)
+                var button = box.querySelector(".hr-lists-btn")
+                var pop = box.querySelector(".hr-lists-pop")
+
+                var names = []
+                var selected = {}
+                var loaded = false
+                var dirty = false
+
+                function label() {
+                    var n = names.filter(function (name) { return selected[name] }).length
+                    button.textContent = n ? "Custom lists (" + n + ")" : "Custom lists"
+                }
+
+                function fill() {
+                    pop.innerHTML = ""
+                    names.forEach(function (name) {
+                        var row = document.createElement("label")
+                        row.className = "hr-lists-row"
+                        var input = document.createElement("input")
+                        input.type = "checkbox"
+                        input.checked = !!selected[name]
+                        input.addEventListener("change", function () {
+                            selected[name] = input.checked
+                            dirty = true
+                            label()
+                        })
+                        var text = document.createElement("span")
+                        text.textContent = name
+                        row.appendChild(input)
+                        row.appendChild(text)
+                        pop.appendChild(row)
+                    })
+                    label()
+                }
+
+                button.addEventListener("click", function (ev) {
+                    ev.preventDefault()
+                    ev.stopPropagation()
+                    pop.hidden = !pop.hidden
+                })
+                dialog.addEventListener("click", function (ev) {
+                    if (!box.contains(ev.target)) pop.hidden = true
+                })
+
+                // Ask the plugin for the lists, and wait for its answer
+                var rid = String(++requestCounter) + "-" + Date.now()
+                var bridge = toBridge(null, "lists", { "data-rid": rid })
+                if (!bridge) return
+                bridge.setAttribute("data-mid", mediaId)
+                send(bridge)
+                var waited = 0
+                var poll = setInterval(function () {
+                    waited += 150
+                    if (!document.body.contains(box) || waited > 12000) {
+                        clearInterval(poll)
+                        return
+                    }
+                    var b = document.querySelector("[data-hr-bridge]")
+                    if (!b || b.getAttribute("data-rrid") !== rid) return
+                    clearInterval(poll)
+                    try {
+                        names = JSON.parse(b.getAttribute("data-names") || "[]")
+                        var picked = JSON.parse(b.getAttribute("data-sel") || "[]")
+                        picked.forEach(function (name) { selected[name] = true })
+                    } catch (e) {
+                        names = []
+                    }
+                    if (!names.length) return
+                    loaded = true
+                    fill()
+                    box.style.display = ""
+                }, 150)
+
+                // When the page's own Save is pressed, save the custom lists too, once the entry exists
+                form.addEventListener("submit", function () {
+                    if (!loaded || !dirty) return
+                    var picked = names.filter(function (name) { return selected[name] })
+                    dirty = false
+                    setTimeout(function () {
+                        var b = document.querySelector("[data-hr-bridge]")
+                        if (!b) return
+                        b.setAttribute("data-act", "setlists")
+                        b.setAttribute("data-mid", mediaId)
+                        b.setAttribute("data-sel", JSON.stringify(picked))
+                        send(b)
+                    }, 1200)
+                })
+            }
+
+            function checkDialog() {
+                if (!lastOpen.id || Date.now() - lastOpen.at > 15000) return
+                var form = document.querySelector('[role="dialog"] form[data-anilist-media-entry-modal-form]')
+                if (!form) return
+                var dialog = form.closest('[role="dialog"]')
+                if (dialog) injectLists(dialog)
+            }
 
             // The time left changes: write it again when the card is hovered
             var lastHover = null
@@ -440,7 +601,7 @@ function init() {
         const statusRef = ctx.fieldRef("PLANNING")
         const scoreRef = ctx.fieldRef("")
         const progressRef = ctx.fieldRef("0")
-        const modal = ctx.newModal({ title: "Hover Redesign 1.2.1" })
+        const modal = ctx.newModal({ title: "Hover Redesign 1.3.1" })
 
         // Custom lists can only be changed with a direct AniList request that uses the token Seanime already holds
         const MAX_LISTS = 24
@@ -619,7 +780,22 @@ function init() {
             }, 30)
         }
 
+        let setupRunning = false
+        let handledSeq = ""
+
         async function setup() {
+            // Page ready and tab ready can both fire at once: only one bridge, and so one handler, may be made
+            if (setupRunning) return
+            setupRunning = true
+            try {
+                await build()
+            }
+            finally {
+                setupRunning = false
+            }
+        }
+
+        async function build() {
             if (await ctx.dom.queryOne(BRIDGE)) return
             // The injected script clicks this hidden element when "+" is pressed
             const bridge = await ctx.dom.createElement("div")
@@ -638,8 +814,56 @@ function init() {
                             return fallback
                         }
                     }
+                    // Each page load adds another copy of this listener, so a message must only be handled once
+                    const seq = await read("seq", "")
+                    if (!seq || seq === handledSeq) return
+                    handledSeq = seq
+                    const act = await read("act", "open")
                     const id = Number(await read("mid", "0"))
                     if (!id) return
+
+                    // The page asks for the custom lists to show inside Seanime's own window
+                    if (act === "lists") {
+                        const rid = await read("rid", "")
+                        let names = []
+                        let picked = []
+                        if (getToken()) {
+                            try {
+                                const info = readRemote(id)
+                                names = info.names
+                                picked = info.lists
+                            }
+                            catch (e) {
+                                console.warn("Could not read the custom lists", e)
+                            }
+                        }
+                        el.setAttribute("data-names", JSON.stringify(names))
+                        el.setAttribute("data-sel", JSON.stringify(picked))
+                        el.setAttribute("data-rrid", rid)
+                        return
+                    }
+
+                    // The page saved the entry: now save the custom lists that were ticked
+                    if (act === "setlists") {
+                        let picked = []
+                        try {
+                            picked = cleanNames(JSON.parse(await read("sel", "[]")))
+                        }
+                        catch (e) {
+                            picked = []
+                        }
+                        try {
+                            gql("mutation($mediaId:Int,$customLists:[String]){SaveMediaListEntry(mediaId:$mediaId,customLists:$customLists){id}}",
+                                { mediaId: id, customLists: picked })
+                            ctx.toast.success("Custom lists updated")
+                        }
+                        catch (e) {
+                            ctx.toast.error("Could not update the custom lists: " + e)
+                        }
+                        return
+                    }
+
+                    // Fallback window, used only when Seanime's own window cannot be opened
                     const status = await read("st", "NONE")
                     const progress = await read("pr", "0")
                     const score = Number(await read("sc", "0")) || 0
