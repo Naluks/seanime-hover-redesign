@@ -4,6 +4,14 @@
 
 Hover Redesign replaces Seanime's hover card on anime posters with one that shows what matters at a glance.
 
+| | |
+| --- | --- |
+| **ID** | `hover-redesign` |
+| **Author** | Naluks |
+| **Language** | Multi-language, written in JavaScript |
+| **Manifest URL** | `https://raw.githubusercontent.com/Naluks/seanime-hover-redesign/main/hover-redesign.json` |
+| **Website** | https://github.com/Naluks/seanime-hover-redesign |
+
 ## Features
 
 - **Top left:** your watched episodes, like `5/12`.
